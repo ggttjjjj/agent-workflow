@@ -57,3 +57,4 @@ docs/                 项目文档
 以下是本仓库引用的项目
 
 - [write-notes-like-deepseek](https://github.com/czm15053/write-notes-like-deepseek)
+- [skills](https://github.com/emilkowalski/skills)

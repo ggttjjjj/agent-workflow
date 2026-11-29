@@ -1,6 +1,9 @@
 ## SKILLS
 
-本项目安装的 SKILL 存放在 `.agents/skills` 中，编写项目前请先阅读该文件夹中的 SKILL
+本项目安装的 SKILL 存放在 `.agents/skills/` 中：
+
+- 编写笔记时请参考 [write-notes-like-deepseek](.agents/skills/write-notes-like-deepseek/SKILL.md)
+- 编写前端界面时，根据任务类型使用 `.agents/skills/frontend-skill/` 下对应的 SKILL
 
 ## 文档
 
