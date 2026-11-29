@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "write-notes-like-deepseek": {
+      "source": "czm15053/write-notes-like-deepseek",
+      "commit": "72573a5b179de7798bbb7c4aeacdc0df6bf62439",
+      "sourceType": "github",
+      "skillPath": "skills/write-notes-like-deepseek/SKILL.md",
+      "computedHash": "be8357492dded4a20f4ca9e2512d7716d0721c44575e573c6a2d9cde238a3f8e"
+    }
+  }
+}
