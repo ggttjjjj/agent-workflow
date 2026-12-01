@@ -1158,38 +1158,6 @@ main {
 .agent-card p {
   font-size: 12px;
 }
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
-}
-.summary-grid section {
-  background: #f8f8fc;
-  padding: 18px;
-  border-radius: 8px;
-}
-.summary-grid li {
-  color: #72768f;
-  font-size: 13px;
-  line-height: 1.8;
-}
-.coverage-row {
-  display: grid;
-  gap: 8px;
-  padding: 17px 0;
-  border-bottom: 1px solid var(--border);
-}
-.coverage-row span {
-  color: #7a7e96;
-  font-size: 12px;
-}
-.finding {
-  display: block;
-  text-align: left;
-  width: 100%;
-  color: #b75d33;
-  margin: 6px 0;
-}
 .compare-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1430,8 +1398,7 @@ summary {
     max-height: none;
     padding: 20px;
   }
-  .compare-grid,
-  .summary-grid {
+  .compare-grid {
     grid-template-columns: 1fr;
   }
   .regenerate-head {
@@ -1854,12 +1821,17 @@ input:focus, textarea:focus, select:focus {outline-color:#b9c6ff}
   .canvas-focus {inset:5px; height:auto; min-height:0; padding-inline:8px}
 }
 .canvas-overlays {display:flex;flex-direction:column;align-items:flex-end;gap:10px;max-width: min(340px, calc(100% - 28px));}
-.canvas-validation {display:flex;align-items:center;gap:8px;white-space:normal;text-align:left;background:#fff;border:1px solid #f0d6d2;color:#ad453b;border-radius:14px;padding:10px 14px;box-shadow:0 4px 18px #17223b0a;font-size:13px;}
-.canvas-validation>span {display:grid;place-items:center;flex-shrink:0;width:18px;height:18px;border-radius:50%;background:#fff0ed;font-weight:700;}
+.canvas-validation {max-width:340px;background:#fff;border:1px solid #f0d6d2;color:#ad453b;border-radius:8px;box-shadow:0 4px 18px #17223b0a;font-size:13px;}
+.canvas-validation summary {display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;padding:10px 14px;}
+.canvas-validation summary::-webkit-details-marker {display:none;}
+.canvas-validation summary>span {display:grid;place-items:center;flex-shrink:0;width:18px;height:18px;border-radius:50%;background:#fff0ed;font-weight:700;}
+.canvas-validation-list {display:grid;gap:2px;padding:0 8px 8px;max-height:240px;overflow:auto;}
+.canvas-validation-list button {width:100%;text-align:left;white-space:normal;color:#8c4037;background:transparent;border:0;border-radius:4px;padding:6px;font-size:12px;}
+.canvas-validation-list button:hover {background:#fff4f2;}
 .edge-error {color:#b43d35;font-size:14px;line-height:1.6;}
 .dialog-layer .edge-dialog {width:min(820px,100%);}
 .edge-dialog select {width:100%;min-width:0;font-size:16px;}
-@media(max-width:600px) {.canvas-overlays {top:52px;max-width:calc(100% - 28px);width:300px;}.canvas-validation {font-size:12px;}}
+@media(max-width:600px) {.canvas-overlays {top:52px;max-width:calc(100% - 28px);width:300px;}.canvas-validation {max-width:100%;font-size:12px;}}
 
 /* Shared presence keeps closing surfaces mounted until the motion completes. */
 .presence {display:contents}
@@ -1896,3 +1868,12 @@ input:focus, textarea:focus, select:focus {outline-color:#b9c6ff}
   .dialog-layer,.dialog-layer > .modal,.plan-menu,.floating-notice,.node-action-bar,.react-flow__minimap,.canvas-validation,.sidebar-backdrop {animation:none!important}
   .app > .sidebar,.navigation-capsule {transition:none!important}
 }
+.graph .task-node .node-goal, .graph .task-node strong, .graph .task-node .node-agent {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.graph .task-node .node-goal {color: #5d687a; font-size: 12px; line-height: 1.5;}
+.graph .task-node .node-agent {-webkit-line-clamp: 1;}

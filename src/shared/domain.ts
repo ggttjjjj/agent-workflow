@@ -92,7 +92,23 @@ export interface Plan {
     answers?: Answer[]
 }
 
+export interface TaskCheck {
+    id: string;
+    taskId: string;
+    agentId: string;
+    condition: string;
+    method: string;
+}
+
+export interface AcceptanceReview {
+    evidence: Record<string, string>;
+    findings: {checkId: string; verdict: 'pass' | 'fail' | 'insufficient'; reason: string}[];
+    reviewedAt: string;
+}
+
 export interface Revision {
+    checks?: TaskCheck[];
+    review?: AcceptanceReview;
     id: string;
     number: number;
     plan: Plan;
