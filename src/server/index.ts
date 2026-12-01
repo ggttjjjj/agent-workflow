@@ -1,3 +1,4 @@
+import {writeChecks, unifiedReview} from './acceptance.ts';
 import {savePlanningSettings, saveCanvas} from '../shared/planning.ts';
 import {loadConfig, projectRoot} from './config.ts';
 import express from 'express';
@@ -143,6 +144,27 @@ app.post('/api/workflows/:id/candidate', (q, r) => r.json(store.mutate(String(q.
     if (q.body.accept) acceptCandidate(w);
     w.candidate = undefined
 }, q.body.expectedVersion)));
+app.post('/api/workflows/:id/acceptance/:action', async (q, r) => {
+    const id = String(q.params.id), w = store.get(id), rev = current(w);
+    if (!rev || rev.id !== q.body.revisionId || w.version !== q.body.expectedVersion) bad('方案已变化，请刷新后重试', 409);
+    if (rev.plan.requirementVersion !== w.requirement.version) bad('请先更新方案以匹配当前需求', 409);
+    try {
+        if (q.params.action === 'checks') {
+            const added = await writeChecks(rev.plan, q.body.taskId);
+            r.json(store.mutate(id, latest => {
+                const target = current(latest)!;
+                target.checks = [...(target.checks || []).filter(c => c.taskId !== q.body.taskId), ...added];
+                delete target.review;
+            }, w.version));
+        } else if (q.params.action === 'review') {
+            const review = await unifiedReview(rev.plan, rev.checks || [], q.body.evidence);
+            r.json(store.mutate(id, latest => {current(latest)!.review = review}, w.version));
+        } else bad('未知验收操作', 404);
+    } catch (error) {
+        if (error instanceof Error && !('status' in error)) bad(error.message, 422);
+        throw error;
+    }
+});
 app.post('/api/workflows/:id/confirm', (q, r) => r.json(store.mutate(String(q.params.id), w => {
     confirmRevision(w, q.body.revisionId, q.body.requirementVersion)
 }, q.body.expectedVersion)));

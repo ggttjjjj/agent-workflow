@@ -23,6 +23,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import type {Job, Plan, Workflow} from '../../shared/domain';
 import {stageIds, stageOf, stageStates, systemLinks} from '../../shared/planning';
+import {positions} from '../graphLayout';
 import Icon from './Icon';
 import Dialog from './Dialog';
 import Presence, {useExiting} from './Presence';
@@ -39,7 +40,7 @@ const Card = memo(({data, selected}: NodeProps) => <div className={'task-node ' 
         {!data.readOnly && <><button aria-label="复制此节点" onClick={() => (data.onDuplicate as () => void)()}><Icon name="copy" size={15}/>复制</button><button className="node-delete" aria-label="删除此节点" onClick={() => (data.onDelete as () => void)()}><Icon name="trash" size={15}/></button></>}
     </NodeActions></NodeToolbar>}</Presence><Handle
     type="target"
-    position={Position.Left}/><div className="node-card-heading"><small>{String(data.id)}</small><span className="node-kind">任务</span></div><strong>{String(data.title)}</strong><span className="node-agent">{String(data.agent)}</span><span className="node-status"><i/>尚未执行</span><Handle
+    position={Position.Left}/><div className="node-card-heading"><small>{String(data.id)}</small><span className="node-kind">任务</span></div><strong>{String(data.title)}</strong><span className="node-goal" title={String(data.goal)}>{String(data.goal)}</span><span className="node-agent">{String(data.agent)}</span><span className="node-status"><i/>尚未执行</span><Handle
     type="source" position={Position.Right}/></div>);
 const StageCard = memo(({data, selected}: NodeProps) => <div className={'stage-node ' + (selected ? 'selected' : '')}>
     <Handle type="target" position={Position.Left} isConnectable={false}/><small>系统规划阶段 · 实际运行</small>
@@ -64,26 +65,7 @@ const DependencyEdge = memo((props: EdgeProps<Edge<DependencyEdgeData>>) => {
 const edgeTypes = {dependency: DependencyEdge};
 const edgeKey = (edge: { from: string; to: string }) => edge.from + '->' + edge.to;
 
-export function positions(plan: Plan) {
-    const result: Record<string, { x: number; y: number }> = {[stageIds.pm]: {x: 0, y: 60}, [stageIds.orchestrator]: {x: 290, y: 60}}, depths = new Map<string, number>();
-
-    function depth(id: string, seen = new Set<string>()): number {
-        if (depths.has(id)) return depths.get(id)!;
-        if (seen.has(id)) return 0;
-        seen.add(id);
-        const d = Math.max(-1, ...(plan.pm.tasks.find(t => t.id === id)?.dependsOn || []).map(x => depth(x, new Set(seen)))) + 1;
-        depths.set(id, d);
-        return d
-    }
-
-    const rows = new Map<number, number>();
-    for (const t of plan.pm.tasks) {
-        const d = depth(t.id), r = rows.get(d) || 0;
-        rows.set(d, r + 1);
-        result[t.id] = {x: (d + 2) * 320, y: r * 240 + 60}
-    }
-    return result
-}
+export {positions} from '../graphLayout';
 
 export default function Graph({plan, layout, onLayout, selected, onSelect, onConnect, onDeleteEdge, onUpdateEdge, validationNotice, onDeleteNode, onEdit, onDuplicate, job, viewport, onViewport, readOnly = false}: {
     validationNotice?: ReactNode;
@@ -139,7 +121,7 @@ export default function Graph({plan, layout, onLayout, selected, onSelect, onCon
                 ...(plan?.pm.tasks || []).map(t => ({
                     id: t.id, type: 'task', position: keep(t.id), selected: selected === t.id,
                     deletable: !readOnly, connectable: !readOnly, draggable: !readOnly,
-                    data: {id: t.id, title: t.title, agent: plan?.agents.find(a => a.id === t.agentId)?.name || '未分配 Agent', readOnly,
+                    data: {id: t.id, title: t.title, goal: t.goal, agent: plan?.agents.find(a => a.id === t.agentId)?.name || '未分配 Agent', readOnly,
                         onEdit: () => callbacks.current.onEdit(t.id), onDuplicate: () => callbacks.current.onDuplicate(t.id), onDelete: () => callbacks.current.onDeleteNode(t.id)}
                 }))
             ];
@@ -163,6 +145,8 @@ export default function Graph({plan, layout, onLayout, selected, onSelect, onCon
     const pickedKey = picked ? edgeKey(picked) : '';
     const edges: Edge[] = (plan?.pm.tasks || []).flatMap(t => t.dependsOn.map(d => {
         const id = edgeKey({from: d, to: t.id}), active = id === pickedKey;
+        const related = !!selected && (d === selected || t.id === selected);
+        const color = active || related ? '#4d6bfe' : '#a2aec2';
         return {
             id,
             source: d,
@@ -178,8 +162,8 @@ export default function Graph({plan, layout, onLayout, selected, onSelect, onCon
             selected: active,
             interactionWidth: 28,
             style: {
-                stroke: active ? '#4d6bfe' : '#a2aec2',
-                strokeWidth: active ? 3 : 1.5,
+                stroke: color,
+                strokeWidth: active || related ? 3 : 1.5,
                 filter: active ? 'drop-shadow(0 0 4px #4d6bfe44)' : undefined,
                 transition: 'stroke .15s, stroke-width .15s'
             },
@@ -187,7 +171,7 @@ export default function Graph({plan, layout, onLayout, selected, onSelect, onCon
                 type: MarkerType.ArrowClosed,
                 width: 15,
                 height: 15,
-                color: active ? '#4d6bfe' : '#a2aec2'
+                color
             }
         }
     }));

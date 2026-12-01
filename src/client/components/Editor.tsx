@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {current, defaults, validatePlan, type Workflow, type Plan, type Agent} from '../../shared/domain';
 import Graph, {positions} from './Graph';
+import AcceptancePanel from './AcceptancePanel';
 import Inspector from './Inspector';
 import PlanningDetails from './PlanningDetails';
 import {stageIds, stageOf} from '../../shared/planning';
@@ -419,6 +420,7 @@ export default function Editor({w, onUpdate, onError, regenerate}: {
                 <section key={k}><h3>{['交付物', '约束', '不包含', '关键假设'][i]}</h3>
                     <ul>{draft.pm[k].map((s, j) => <li key={j}>{s}</li>)}</ul>
                 </section>)}</div>
+            {saved && <AcceptancePanel key={saved.id} workflow={w} revision={saved} draftChanged={dirty || !!conflict} onUpdate={onUpdate}/>}
             <h3>全部验收条件均为必需项</h3>{draft.pm.criteria.map(c => <div className="coverage-row" key={c.id}>
                 <strong>{c.id} · {c.text}</strong><span>{draft.pm.tasks.filter(t => t.criteria.includes(c.id)).map(t => t.title).join(' / ') || '⚠ 未覆盖'}</span>
             </div>)}

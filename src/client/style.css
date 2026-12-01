@@ -1896,3 +1896,12 @@ input:focus, textarea:focus, select:focus {outline-color:#b9c6ff}
   .dialog-layer,.dialog-layer > .modal,.plan-menu,.floating-notice,.node-action-bar,.react-flow__minimap,.canvas-validation,.sidebar-backdrop {animation:none!important}
   .app > .sidebar,.navigation-capsule {transition:none!important}
 }
+.graph .task-node .node-goal, .graph .task-node strong, .graph .task-node .node-agent {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.graph .task-node .node-goal {color: #5d687a; font-size: 12px; line-height: 1.5;}
+.graph .task-node .node-agent {-webkit-line-clamp: 1;}
