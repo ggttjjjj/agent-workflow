@@ -52,6 +52,10 @@ docs/                 项目文档
   └─ skills/          项目 Agent 技能
 ```
 
+## 贡献
+
+为本仓库贡献代码请参考 [CONTRIBUTING.md](CONTRIBUTING.md)
+
 ## 鸣谢
 
 以下是本仓库引用的项目
