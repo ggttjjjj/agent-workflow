@@ -1,7 +1,6 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {current, defaults, validatePlan, type Workflow, type Plan, type Agent} from '../../shared/domain';
 import Graph, {positions} from './Graph';
-import AcceptancePanel from './AcceptancePanel';
 import Inspector from './Inspector';
 import PlanningDetails from './PlanningDetails';
 import {stageIds, stageOf} from '../../shared/planning';
@@ -296,10 +295,10 @@ export default function Editor({w, onUpdate, onError, regenerate}: {
         </section>}
         <nav
             className="tabs">{(saved
-                ? [['graph', '编排画布'], ['agents', 'Agent 定义'], ['coverage', '需求覆盖'], ['compare', '版本与候选'], ['regenerate', '重新生成']]
+                ? [['graph', '编排画布'], ['agents', 'Agent 定义'], ['compare', '版本与候选'], ['regenerate', '重新生成']]
                 : [['graph', '编排画布']]).map(([id, name]) =>
             <button key={id} className={tab === id ? 'active' : ''}
-                    onClick={() => setTab(id)}>{name}{id === 'coverage' && findings.length > 0 ? ' · ' + findings.length : ''}</button>)}</nav>
+                    onClick={() => setTab(id)}>{name}</button>)}</nav>
         {tab === 'graph' && <section className={`canvas-shell${focusMode ? ' canvas-focus' : ''}`} aria-label="编排画布工作区">
             <div className="toolbar canvas-toolbar" role="toolbar" aria-label="画布编辑工具">
                 <div className="canvas-tool-group">
@@ -351,7 +350,17 @@ export default function Editor({w, onUpdate, onError, regenerate}: {
                 <button aria-label={focusMode ? '退出专注' : '专注画布'} title={focusMode ? '退出专注' : '专注画布'} aria-pressed={focusMode} onClick={() => setFocusMode(!focusMode)}><Icon name="expand" size={16}/><span>{focusMode ? '退出专注' : '专注画布'}</span></button>
                 </div></div>
             <div className="workspace"><Graph plan={saved ? draft : undefined} job={w.job} viewport={w.viewport} onEdit={editNode} onDuplicate={duplicateTask} onUpdateEdge={editDependency}
-                validationNotice={saved && findings.length > 0 ? <button className="canvas-validation" onClick={() => {setTab('coverage'); requestAnimationFrame(() => document.getElementById('plan-validation-results')?.scrollIntoView({block:'start'}))}}><span aria-hidden="true">!</span>{findings.filter(f => f.level === 'error').length} 项结构错误 · {findings.filter(f => f.level === 'coverage').length} 项覆盖遗漏</button> : undefined}
+                validationNotice={saved && findings.length > 0 ? <details className="canvas-validation">
+                    <summary><span aria-hidden="true">!</span>{findings.filter(f => f.level === 'error').length} 项结构错误 · {findings.filter(f => f.level === 'coverage').length} 项覆盖遗漏</summary>
+                    <div className="canvas-validation-list">{findings.map((finding, i) => <button key={`${finding.path}-${i}`} onClick={() => {
+                        const taskId = finding.path.startsWith('task:')
+                            ? finding.path.slice(5)
+                            : finding.path.startsWith('criterion:')
+                                ? draft.pm.tasks.find(task => task.criteria.includes(finding.path.slice(10)))?.id
+                                : undefined;
+                        if (taskId) {setSelected(taskId); setDetailsOpen(true)}
+                    }}>{finding.path}：{finding.message}</button>)}</div>
+                </details> : undefined}
                 onViewport={viewport => {
                 api<Workflow>(`/workflows/${w.id}/layout`, 'PUT', {viewport}).then(onUpdate).catch(e => onError(e.message))
             }} layout={layout} selected={selected} onSelect={setSelected}
@@ -414,25 +423,6 @@ export default function Editor({w, onUpdate, onError, regenerate}: {
                 </button>
             </article>)}</div>
         </div>}
-        {tab === 'coverage' && <div className="scroll-content"><h2>{draft.pm.goal}</h2><p>受众：{draft.pm.audience}</p>
-            <div
-                className="summary-grid">{(['deliverables', 'constraints', 'exclusions', 'assumptions'] as const).map((k, i) =>
-                <section key={k}><h3>{['交付物', '约束', '不包含', '关键假设'][i]}</h3>
-                    <ul>{draft.pm[k].map((s, j) => <li key={j}>{s}</li>)}</ul>
-                </section>)}</div>
-            {saved && <AcceptancePanel key={saved.id} workflow={w} revision={saved} draftChanged={dirty || !!conflict} onUpdate={onUpdate}/>}
-            <h3>全部验收条件均为必需项</h3>{draft.pm.criteria.map(c => <div className="coverage-row" key={c.id}>
-                <strong>{c.id} · {c.text}</strong><span>{draft.pm.tasks.filter(t => t.criteria.includes(c.id)).map(t => t.title).join(' / ') || '⚠ 未覆盖'}</span>
-            </div>)}
-            <h3 id="plan-validation-results">校验结果</h3>{findings.length ? findings.map((f, i) => <button className="finding" key={i}
-                                                                               onClick={() => {
-                                                                                   if (f.path.startsWith('task:')) {
-                                                                                       setSelected(f.path.slice(5));
-                                                                                       setTab('graph')
-                                                                                   }
-                                                                               }}>{f.path}：{f.message}</button>) :
-                <p className="success">结构与覆盖检查通过，仍需人工审查。</p>}<h3>编排理由</h3>
-            <p>{draft.rationale}</p></div>}
         {tab === 'compare' && <div className="scroll-content"><h2>版本与候选比较</h2>
             <p>所有历史确认仅对应原需求与原方案。</p>
             {w.candidate ? <PlanComparison before={revision.plan} after={w.candidate}
