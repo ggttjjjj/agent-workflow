@@ -1,0 +1,260 @@
+export type ToolCall = {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+};
+
+export type AssistantMessage = {
+  role: "assistant";
+  content: string | null;
+  reasoning_content?: string;
+  tool_calls?: ToolCall[];
+};
+
+export type Message =
+  | AssistantMessage
+  | { role: "system" | "user"; content: string }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export type ToolDescription = {
+  type: "function";
+  function: { name: string; description: string; parameters: object };
+};
+
+export type Completion = (
+  | { kind: "reply"; message: AssistantMessage & { content: string } }
+  | { kind: "tools"; message: AssistantMessage & { tool_calls: ToolCall[] } }
+) & { usage?: Record<string, unknown> };
+
+export type Complete = (request: {
+  messages: Message[];
+  tools: ToolDescription[];
+  signal: AbortSignal;
+  onText?: (text: string) => void;
+}) => Promise<Completion>;
+
+export class CompletionError extends Error {
+  constructor(
+    readonly kind: "cancelled" | "transport" | "invalid-response",
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+export function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function invalid(message: string): never {
+  throw new CompletionError("invalid-response", message);
+}
+
+export function createDeepSeekClient(options: {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  thinking?: boolean;
+  maxTokens?: number;
+  fetch?: typeof fetch;
+}): Complete {
+  const {
+    endpoint,
+    apiKey,
+    model,
+    thinking,
+    maxTokens,
+    fetch: send = fetch,
+  } = options;
+  return async ({ messages, tools, signal, onText }) => {
+    try {
+      signal.throwIfAborted();
+      const response = await send(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        signal,
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: true,
+          ...(tools.length ? { tools } : {}),
+          ...(thinking === undefined
+            ? {}
+            : { thinking: { type: thinking ? "enabled" : "disabled" } }),
+          ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
+        }),
+      });
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new CompletionError(
+          "transport",
+          `DeepSeek HTTP ${response.status}`,
+        );
+      }
+      const result = await readCompletion(response, signal, onText);
+      signal.throwIfAborted();
+      return result;
+    } catch (cause) {
+      if (signal.aborted)
+        throw new CompletionError("cancelled", "模型请求已取消", { cause });
+      if (cause instanceof CompletionError) throw cause;
+      throw new CompletionError("transport", "模型请求或响应流失败", { cause });
+    }
+  };
+}
+
+async function readCompletion(
+  response: Response,
+  signal: AbortSignal,
+  onText?: (text: string) => void,
+): Promise<Completion> {
+  if (!response.body) invalid("模型没有返回响应流");
+  let content = "",
+    reasoning: string | undefined,
+    finish: unknown,
+    done = false;
+  let usage: Record<string, unknown> | undefined;
+  const parts = new Map<number, { id: string; name: string; args: string }>();
+  let buffer = "",
+    data: string[] = [];
+  const reader = response.body.getReader(),
+    decoder = new TextDecoder();
+
+  function event(payload: string) {
+    if (payload.trim() === "[DONE]") {
+      done = true;
+      return;
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(payload);
+    } catch {
+      invalid("模型流包含无效 JSON");
+    }
+    if (
+      !record(value) ||
+      value.error ||
+      !Array.isArray(value.choices) ||
+      value.choices.length > 1
+    ) {
+      invalid("模型流包含无效响应");
+    }
+    if (record(value.usage)) usage = value.usage;
+    for (const choice of value.choices) {
+      if (
+        !record(choice) ||
+        choice.index !== 0 ||
+        !record(choice.delta) ||
+        finish !== undefined
+      ) {
+        invalid("模型流包含无效 choice");
+      }
+      const delta = choice.delta;
+      if (delta.content != null) {
+        if (typeof delta.content !== "string") invalid("无效模型文本");
+        content += delta.content;
+        if (delta.content) onText?.(content);
+      }
+      if (delta.reasoning_content != null) {
+        if (typeof delta.reasoning_content !== "string")
+          invalid("无效 reasoning_content");
+        reasoning = (reasoning ?? "") + delta.reasoning_content;
+      }
+      if (delta.tool_calls != null) {
+        if (!Array.isArray(delta.tool_calls)) invalid("无效工具分片");
+        for (const fragment of delta.tool_calls) {
+          if (
+            !record(fragment) ||
+            typeof fragment.index !== "number" ||
+            !Number.isSafeInteger(fragment.index) ||
+            fragment.index < 0 ||
+            (fragment.type != null && fragment.type !== "function") ||
+            (fragment.function != null && !record(fragment.function))
+          )
+            invalid("无效工具分片");
+          const { index, id } = fragment;
+          const fn = fragment.function ?? {};
+          const part = parts.get(index) ?? { id: "", name: "", args: "" };
+          if (id != null) {
+            if (typeof id !== "string" || (part.id && id && part.id !== id))
+              invalid("无效工具调用 ID");
+            if (id) part.id = id;
+          }
+          if (fn.name != null) {
+            if (typeof fn.name !== "string") invalid("无效工具名称");
+            part.name += fn.name;
+          }
+          if (fn.arguments != null) {
+            if (typeof fn.arguments !== "string") invalid("无效工具参数分片");
+            part.args += fn.arguments;
+          }
+          parts.set(index, part);
+        }
+      }
+      if (choice.finish_reason != null) finish = choice.finish_reason;
+    }
+  }
+
+  try {
+    while (!done) {
+      signal.throwIfAborted();
+      const chunk = await reader.read();
+      buffer += chunk.done
+        ? decoder.decode() + "\n\n"
+        : decoder.decode(chunk.value, { stream: true });
+      let newline: number;
+      while (!done && (newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline).replace(/\r$/, "");
+        buffer = buffer.slice(newline + 1);
+        if (line.startsWith("data:"))
+          data.push(line.slice(5).replace(/^ /, ""));
+        else if (!line && data.length) {
+          event(data.join("\n"));
+          data = [];
+        }
+      }
+      if (chunk.done) break;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  if (!done) invalid("模型流缺少结束标记");
+  const assistant = {
+    role: "assistant" as const,
+    ...(reasoning === undefined ? {} : { reasoning_content: reasoning }),
+  };
+  if (finish === "stop" && !parts.size && content.trim()) {
+    return { kind: "reply", message: { ...assistant, content }, usage };
+  }
+  if (finish === "tool_calls" && parts.size) {
+    const seen = new Set<string>();
+    const tool_calls: ToolCall[] = Array.from(parts)
+      .sort(([a], [b]) => a - b)
+      .map(([index, part], position) => {
+        if (
+          index !== position ||
+          !part.id.trim() ||
+          !part.name.trim() ||
+          seen.has(part.id)
+        )
+          invalid("工具调用不完整或重复");
+        seen.add(part.id);
+        return {
+          id: part.id,
+          type: "function",
+          function: { name: part.name, arguments: part.args },
+        };
+      });
+    return {
+      kind: "tools",
+      message: { ...assistant, content: content || null, tool_calls },
+      usage,
+    };
+  }
+  invalid(`无效模型结束原因或结果（${String(finish)}）`);
+}
