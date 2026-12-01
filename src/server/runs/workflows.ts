@@ -1,0 +1,485 @@
+import type { Context } from './service.ts';
+import { agent, validate } from './diagram.ts';
+import { publish } from './storage.ts';
+import { baseline, checkRoot, clean, commitWork, fastForward, git, head, integrate, tree, testCommands, files } from './worktree.ts';
+import { insist, obj, list, str, texts, ident, Wait, Interrupted, message, type Agent, type NodeKind } from './types.ts';
+import type { Json } from '../workflow/index.ts';
+
+function group(c: Context, kind: NodeKind, agents: Agent[], links: {
+  from: string;
+  to: string;
+}[]) {
+  c.update(r => {
+    for (const a of agents) {
+      const old = r.graph.nodes.find(n => n.id === a.id);
+      insist(!old || old.kind === kind, '角色 ID 与其他节点冲突');
+      if (!old) {
+        r.graph.nodes.push({
+          id: a.id,
+          agentId: a.id,
+          kind
+        });
+        r.graph.agents.push(a);
+      }
+    }
+    for (const e of links) if (!r.graph.edges.some(x => x.from === e.from && x.to === e.to)) r.graph.edges.push(e);
+  });
+}
+
+function fixed(c: Context, k: NodeKind) {
+  return c.template.nodes.filter(n => n.kind === k).map(n => c.template.agents.find(a => a.id === n.id)!);
+}
+type Line = {
+  speaker: string;
+  text: string;
+  round: number;
+  topic: string;
+};
+
+async function discuss(c: Context, pass: number, review: boolean, brief: unknown) {
+  const kind = review ? 'review_participant' : 'participant',
+    host = review ? 'review_host' : 'host',
+    k = `${pass}/${host}`,
+    preset = fixed(c, kind);
+  const agenda = await c.model(k + '/agenda', host, '列出待决议题，再按议程设计至少两种角色。返回 {topics:["待决问题"],agents:[{id,role,prompt,task}]}；id 用不同的英文字母开头标识。已有角色时沿用。', {
+    brief,
+    preset
+  });
+  const topics = texts(agenda.topics);
+  insist(topics.length, '议程为空');
+  const actors = preset.length ? preset : list(agenda.agents).map(agent).map(a => ({
+    ...a,
+    id: `${review ? 'rev' : 'des'}${pass}_${a.id}`
+  }));
+  insist(actors.length >= 2 && new Set(actors.map(a => a.id)).size === actors.length, '群聊至少需要两个不同角色');
+  group(c, kind, actors, actors.flatMap(a => [{
+    from: host,
+    to: a.id
+  }, {
+    from: a.id,
+    to: host
+  }]));
+  const history: Line[] = [],
+    summaries: {
+      topic: string;
+      conclusion: string;
+    }[] = [];
+  for (const [i, topic] of topics.entries()) {
+    let decision = '';
+    for (let round = 1; round <= c.template.maxRoundsPerTopic; round++) {
+      const p = `${k}/${i}/${round}`,
+        input = {
+          brief,
+          topic,
+          topicId: `${k}/${i}`,
+          summaries,
+          history,
+          round,
+          actors: actors.map(a => ({
+            id: a.id,
+            role: a.role
+          }))
+        };
+      const selected = texts((await c.model(p + '/select', host, '按发言先后点名，返回 {speakers:["输入中的角色 ID"]}。', input)).speakers);
+      insist(selected.length && new Set(selected).size === selected.length && selected.every(id => actors.some(a => a.id === id)), '点名必须来自本群且不重复');
+      for (const id of selected) {
+        const said = await c.model(p + '/' + id, id, '回应此议题和此前公开观点，返回 {text:"公开发言"}。', input);
+        history.push({
+          topic,
+          round,
+          speaker: id,
+          text: str(said.text)
+        });
+      }
+      const vote = await c.model(p + '/decide', host, '判断分歧是否已解决，返回 {converged:boolean,summary:"结论或包含选项与影响的具体分歧"}。', input);
+      insist(typeof vote.converged === 'boolean', '缺少收敛判断');
+      const summary = str(vote.summary);
+      if (vote.converged) {
+        decision = summary;
+        break;
+      }
+      if (round === c.template.maxRoundsPerTopic) {
+        const answer = c.ask(p + '/ruling', {
+          kind: 'business',
+          agentId: host,
+          question: `${topic}：${summary}`
+        });
+        decision = '用户裁决：' + answer;
+        history.push({
+          topic,
+          round,
+          speaker: 'user',
+          text: str(answer)
+        });
+        const wrap = await c.model(p + '/summary', host, '记录用户裁决，不得改变决定。返回 {summary:"议题总结"}。', {
+          ...input,
+          decision
+        });
+        decision += '；' + str(wrap.summary);
+      }
+    }
+    summaries.push({
+      topic,
+      conclusion: decision
+    });
+  }
+  return {
+    history,
+    summaries
+  };
+}
+
+export async function analysis(c: Context) {
+  const rounds: {
+    brief: unknown;
+    draft: string;
+    issues: string[];
+    decisions: unknown;
+  }[] = [];
+  for (let pass = 1;; pass++) {
+    c.stage('clarify' + pass, 'clarifying', pass);
+    const brief = await c.model(`clarify/${pass}`, 'host', '整理需求；仅当关键信息缺失时使用 ask_user，已有答案不重复提问。返回 {brief:"包含用户答复、约束与未决事项的简报"}。', {
+      text: c.r.input.text,
+      rounds
+    });
+    const facts = {
+      text: c.r.input.text,
+      brief: str(brief.brief),
+      previous: rounds,
+      answers: c.svc.publicAnswers(c.id)
+    };
+    c.stage('discuss' + pass, 'discussing', pass);
+    const discussion = await discuss(c, pass, false, facts);
+    const draft = str((await c.model(`draft/${pass}`, 'host', '撰写含目标、非目标、设计决定、约束和验收结果的规格。返回 {markdown:"完整 Markdown"}。', {
+      ...facts,
+      discussion
+    })).markdown);
+    c.stage('review' + pass, 'reviewing', pass);
+    const review = await discuss(c, pass, true, {
+      draft,
+      discussion,
+      brief
+    });
+    const verdict = await c.model(`verdict/${pass}`, 'review_host', '独立审查规格，返回 {passed:boolean,issues:["关联规格的具体问题"]}。通过时 issues 必须为空。', {
+      draft,
+      review,
+      discussion
+    });
+    const issues = texts(verdict.issues);
+    insist(verdict.passed === (issues.length === 0), '审查结论与问题不一致');
+    if (issues.length) {
+      rounds.push({
+        brief,
+        draft,
+        issues,
+        decisions: {
+          discussion,
+          review
+        }
+      });
+      continue;
+    }
+    const ref = publish(c.svc.db, c.r.workspaceId, c.root, draft, c.id);
+    c.update(r => {
+      r.specRef = ref;
+      r.phase = 'published';
+      r.states.publish = 'done';
+    });
+    if (c.r.input.autoExecute) c.svc.handoff(c.id);
+    return;
+  }
+}
+
+function reviewDiff(dir: string, base: string, commit: string) {
+  try {
+    return git(dir, ['diff', '--no-ext-diff', '--no-textconv', base, commit]).slice(0, 96000);
+  } catch {
+    return '差异过大；根据文件清单用 read_file 分次检查。';
+  }
+}
+type Task = Agent & {
+  deps: string[];
+};
+
+function planTasks(c: Context, raw: unknown, round: number) {
+  const preset = round === 1 ? fixed(c, 'executor') : [];
+  let tasks: Task[];
+  if (preset.length) tasks = preset.map(a => ({
+    ...a,
+    deps: c.template.edges.filter(e => e.to === a.id && preset.some(p => p.id === e.from)).map(e => e.from)
+  }));
+  else {
+    tasks = list(raw).map(v => {
+      const a = agent(v);
+      return {
+        ...a,
+        id: `r${round}_${a.id}`,
+        deps: texts(obj(v).deps).map(s => `r${round}_${ident(s)}`)
+      };
+    });
+  }
+  insist(tasks.length && new Set(tasks.map(t => t.id)).size === tasks.length, '任务为空或重复');
+  const links = tasks.flatMap(t => [...(t.deps.length ? t.deps : ['planner']).map(from => ({
+    from,
+    to: t.id
+  })), {
+    from: t.id,
+    to: 'merge'
+  }]);
+  group(c, 'executor', tasks, preset.length ? [] : links);
+  validate('execution', c.r.graph);
+  return tasks;
+}
+
+async function alignment(c: Context, key: string, branch: string, commit: string) {
+  for (let i = 0;; i++) {
+    const q = c.pending(`${key}/${i}`);
+    if (q && q.answer === undefined) throw new Wait();
+    try {
+      checkRoot(c.root, branch, commit);
+      return;
+    } catch (e) {
+      c.ask(`${key}/${i}`, {
+        kind: 'business',
+        agentId: 'merge',
+        question: message(e) + '。请恢复到 ' + commit + ' 后回答，或取消运行。'
+      });
+    }
+  }
+}
+
+async function prepare(c: Context, key: string, base: string, parents: string[]) {
+  const dir = await c.effect(key + '/tree', () => tree(c.root, base));
+  for (let i = 0; i < parents.length; i++) {
+    const p = parents[i],
+      step = key + '/parent/' + i;
+    if (c.value(step)) continue;
+    let conflict = c.value<string>(step + '/conflict');
+    if (!conflict) {
+      if (c.value(step + '/started')) {
+        try {
+          git(dir, ['merge-base', '--is-ancestor', p, 'HEAD']);
+          c.keep(step, true);
+          continue;
+        } catch {
+          throw new Interrupted('合并结果不明，请检查 ' + dir);
+        }
+      }
+      c.keep(step + '/started', true);
+      try {
+        integrate(dir, [p]);
+      } catch (e) {
+        conflict = c.keep(step + '/conflict', message(e));
+      }
+    }
+    if (conflict) {
+      const paths = git(dir, ['diff', '--name-only', '--diff-filter=U', '-z']).split('\0').filter(Boolean);
+      if (paths.length) {
+        const resolution = await c.model(step + '/resolve', 'merge', '仅在不改变需求取舍的前提下，用文件工具合并冲突文件并去除冲突标记；否则说明要用户决定的问题。返回 {resolved:boolean,reason:"理由"}。', {
+          spec: c.svc.db.get<string>('text', c.id),
+          specRef: c.r.specRef,
+          conflicts: paths,
+          parents
+        }, {
+          cwd: dir,
+          write: true,
+          conflicts: paths
+        });
+        if (resolution.resolved === true) {
+          const done = await c.effect(step + '/resolve-commit', () => {
+            for (const path of paths) {
+              let text;
+              try {
+                text = files(dir, 'read_file', {
+                  path
+                });
+              } catch {
+                return false;
+              }
+              if (typeof text !== 'string' || /^(<{7}|={7}|>{7})( |$)/m.test(text)) return false;
+            }
+            git(dir, ['add', '--', ...paths]);
+            git(dir, ['commit', '--no-edit']);
+            return true;
+          });
+          if (done) {
+            c.keep(step, true);
+            continue;
+          }
+        }
+        conflict = str(resolution.reason);
+      }
+      for (let retry = 0;; retry++) {
+        c.ask(`${key}/conflict/${i}/${retry}`, {
+          kind: 'business',
+          agentId: 'merge',
+          question: `工作树 ${dir} 合并 ${p} 存在冲突。请在该工作树解决并提交或取消运行。${conflict}`
+        });
+        try {
+          git(dir, ['merge-base', '--is-ancestor', p, 'HEAD']);
+          insist(clean(dir), '仍有未提交文件');
+          break;
+        } catch {/* ask again */}
+      }
+    }
+    c.keep(key + '/parent/' + i, true);
+  }
+  return dir;
+}
+
+export async function execution(c: Context) {
+  const spec = c.svc.db.get<string>('text', c.id)!,
+    initial = c.svc.db.get<ReturnType<typeof baseline>>('baseline', c.id)!;
+  let base = initial.head,
+    feedback: unknown = null;
+  const required = new Set<string>();
+  for (let round = 1;; round++) {
+    const k = 'exec/' + round,
+      common = {
+        spec,
+        specRef: c.r.specRef,
+        base,
+        round
+      };
+    c.stage(k + '/plan', round === 1 ? 'planning' : 'repairing', round);
+    const plan = await c.model(k + '/plan', 'planner', '结合规格、已有任务和审查问题编排；阻塞时用 ask_user。返回 {checks:["可验证的整体验收条件"],tasks:[{id,role,prompt,task,deps:["其他任务 id"]}]}。id 使用英文字母开头，只给无环依赖，不含命令。', {
+      ...common,
+      feedback,
+      required: [...required],
+      preset: round === 1 ? fixed(c, 'executor') : []
+    });
+    const checks = texts(plan.checks);
+    insist(checks.length, '缺少整体验收条件');
+    checks.forEach(s => required.add(s));
+    const tasks = planTasks(c, plan.tasks, round),
+      results = new Map<string, {
+        commit: string;
+        checks: string[];
+        summary: string;
+      }>();
+    c.stage(k + '/exec', 'executing', round);
+    while (results.size < tasks.length) {
+      const ready = tasks.filter(t => !results.has(t.id) && t.deps.every(id => results.has(id)));
+      insist(ready.length, '任务依赖无法满足');
+      const completed = await Promise.allSettled(ready.map(async t => {
+        const key = k + '/' + t.id,
+          dir = await prepare(c, key, base, t.deps.map(id => results.get(id)!.commit));
+        const before = c.value<string>(key + '/base') ?? c.keep(key + '/base', head(dir));
+        const reply = await c.model(key, t.id, '在分配工作树完成任务。使用文件工具实际修改，必要时请求 shell。验收条件不可削弱上级条件。如果任务不需要修改文件，必须实际验证，另附 noChangeReason。返回 {summary:"变更说明",checks:["任务验收条件"]}。', {
+          ...common,
+          task: t.task,
+          required: [...required],
+          dependencies: t.deps.map(id => results.get(id))
+        }, {
+          cwd: dir,
+          write: true
+        });
+        const added = texts(reply.checks);
+        insist(added.length, '缺少任务验收条件');
+        const summary = str(reply.summary),
+          commit = await c.effect(key + '/commit', () => commitWork(dir));
+        insist(commit !== before || typeof reply.noChangeReason === 'string' && reply.noChangeReason.trim() && (c.value(key + '/inspected') || c.value(key + '/evidence')), '任务没有变更或可验证的无变更说明：' + t.id);
+        return {
+          id: t.id,
+          result: {
+            commit,
+            checks: added,
+            summary
+          }
+        };
+      }));
+      const errors = completed.filter(x => x.status === 'rejected');
+      if (errors.length) throw (errors.find(x => !(x.reason instanceof Wait)) ?? errors[0]).reason;
+      for (const entry of completed) if (entry.status === 'fulfilled') results.set(entry.value.id, entry.value.result);
+    }
+    const entries = Array.from(results, ([id, result]) => ({
+      id,
+      ...result
+    }));
+    for (const e of entries) for (const check of e.checks) required.add(e.id + ': ' + check);
+    c.stage(k + '/merge', 'merging', round);
+    const dir = await prepare(c, k + '/integration', base, entries.map(e => e.commit));
+    const merged = await c.model(k + '/summary', 'merge', '汇总提交、任务条件及其来源，不可删除原始条件。返回 {summary:"集成说明"}。', {
+      ...common,
+      entries,
+      checks: [...required]
+    });
+    const summary = str(merged.summary);
+    const candidate = head(dir);
+    if (!c.value(k + '/merged')) {
+      if (c.value(k + '/publishing')) {
+        try {
+          checkRoot(c.root, initial.branch, candidate);
+          c.keep(k + '/merged', candidate);
+        } catch {
+          throw new Interrupted('合入结果不明，请检查所选分支与候选提交 ' + candidate);
+        }
+      } else {
+        await alignment(c, k + '/align', initial.branch, base);
+        c.keep(k + '/publishing', true);
+        c.keep(k + '/merged', fastForward(c.root, initial.branch, base, candidate));
+      }
+    }
+    const commit = c.value<string>(k + '/merged')!;
+    c.stage(k + '/review', 'merged_pending_review', round);
+    if (c.r.round === round && c.r.mergedCommit !== commit) c.update(r => {
+      r.mergedCommit = commit;
+      delete r.review;
+    });
+    const reviewDir = await c.effect(k + '/review-tree', () => tree(c.root, commit));
+    const reviewKey = k + '/inspection';
+    const commands = c.value<string[]>(reviewKey + '/test-commands') ?? c.keep(reviewKey + '/test-commands', testCommands(reviewDir));
+    const inspection = await c.model(reviewKey, 'review', '独立审查实际代码及 diff，使用 shell 运行适用的单元测试；requiredTestCommands 中每条均需原样单独运行。逐项核对 checks，返回 {items:[{check,passed:boolean,evidence:"具体证据"}],issues:["问题"],noTestsReason:"确无适用测试时给出理由及替代证据，否则为空"}。不得把未执行的必要测试视为通过。', {
+      ...common,
+      summary,
+      checks: [...required],
+      commit,
+      requiredTestCommands: commands,
+      changed: git(dir, ['diff', '--stat', base, commit]),
+      diff: reviewDiff(dir, base, commit),
+      entries
+    }, {
+      cwd: reviewDir,
+      write: false
+    });
+    const rows = list(inspection.items).map(v => {
+      const row = obj(v);
+      insist(typeof row.passed === 'boolean', '无效审查结论');
+      return {
+        check: str(row.check),
+        passed: row.passed,
+        evidence: str(row.evidence)
+      };
+    });
+    const issues = texts(inspection.issues);
+    for (const check of required) if (rows.filter(r => r.check === check && r.passed).length !== 1 || rows.some(r => r.check === check && !r.passed)) issues.push('未通过或未验证：' + check);
+    const evidence = Object.values(c.value<Record<string, Json>>(reviewKey + '/evidence') ?? {});
+    for (const command of commands) if (!evidence.some(v => obj(v).command === command && obj(v).ok === true)) issues.push('必要测试未成功运行：' + command);
+    if (evidence.length ? evidence.some(v => !obj(v).ok) : c.value(reviewKey + '/test-requested') || !String(inspection.noTestsReason ?? '').trim()) issues.push('缺少成功的测试记录或无适用测试的替代证据');
+    const review = {
+      reviewedCommit: commit,
+      verdict: issues.length ? 'failed' : 'passed',
+      items: rows,
+      issues,
+      evidence,
+      noTestsReason: String(inspection.noTestsReason ?? '')
+    };
+    if (c.r.round === round) c.update(r => {
+      r.review = review;
+    });
+    if (!issues.length) {
+      await alignment(c, k + '/deliver', initial.branch, commit);
+      c.update(r => {
+        r.phase = 'delivered';
+        r.states.deliver = 'done';
+      });
+      return;
+    }
+    base = commit;
+    feedback = {
+      entries,
+      issues,
+      review
+    };
+  }
+}

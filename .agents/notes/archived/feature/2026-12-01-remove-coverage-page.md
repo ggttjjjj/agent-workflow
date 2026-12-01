@@ -1,6 +1,7 @@
 # Agent Note: 移除需求覆盖页面
 
 Status: implemented
+Archived: 2026-12-01
 
 ## Problem
 
