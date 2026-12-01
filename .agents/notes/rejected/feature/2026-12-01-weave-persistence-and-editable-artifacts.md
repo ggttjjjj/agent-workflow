@@ -1,6 +1,6 @@
 # Agent Note: `.weave/` 本地持久化与可编辑产物
 
-Status: proposed
+Status: rejected — 与将要编写的新方案重复，且新方案更加完善
 
 ## Problem
 
@@ -25,7 +25,7 @@ Status: proposed
 ## Related notes
 
 - [多 Agent 讨论式设计规格工作流](2026-11-29-multi-agent-design-spec-workflow.md)（部分重叠）：两篇互链并各自保留。该篇定义流程顺序、推进所需的落盘门禁以及评审与确认；本篇定义目录授权、落盘、恢复和同步契约。
-- [画布布局与任务审查](../../implemented/feature/2026-11-30-canvas-layout-and-task-review.md)（无重叠）：编排器生成的任务文档不是保存编排后生成的任务验收条件或交付材料，本提案不改变已实现的审查行为。文档治理和覆盖率页面笔记与本提案无关，现无已拒提案。
+- [画布布局与任务审查](../../archived/feature/2026-11-30-canvas-layout-and-task-review.md)（无重叠）：编排器生成的任务文档不是保存编排后生成的任务验收条件或交付材料，本提案不改变已实现的审查行为。文档治理和覆盖率页面笔记与本提案无关，现无已拒提案。
 
 ## Alternatives considered
 

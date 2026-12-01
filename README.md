@@ -39,10 +39,9 @@ src/client/           前端（React）
   ├─ App.tsx / api.ts / style.css
   └─ components/      PlanPanel、InputPanel、Editor、Graph、Inspector、SettingsPanel
 src/server/           后端（Node/Express）
-  ├─ index.ts         API、SSE、图片校验、页面服务
-  ├─ engine.ts        两阶段规划、取消、重试、候选保护、删除时的生成取消
-  ├─ model.ts         DeepSeek 请求与流解析
-  ├─ store.ts         SQLite 持久化、回收站与方案管理
+  ├─ index.ts / app.ts 启动与本地双工作流 HTTP 接口
+  ├─ runs/            运行服务、需求讨论、任务执行、工作区与存储
+  ├─ workflow/        图宿主、工具请求与 DeepSeek 客户端
   └─ config.ts        环境变量与项目根解析
 src/shared/domain.ts  前后端共用模型
 tests/                测试

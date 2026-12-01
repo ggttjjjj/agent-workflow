@@ -1,6 +1,6 @@
 # Agent Note: 多 Agent 讨论式设计规格工作流
 
-Status: proposed
+Status: rejected — 与将要编写的新方案重复，且新方案更加完善
 
 ## Problem
 

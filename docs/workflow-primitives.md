@@ -1,6 +1,6 @@
 # 后端工作流调用参考
 
-本文说明如何在上层定义工作流、推进运行和恢复待答问题。它不定义业务节点职责、API、界面或工作区文件布局；现有规划流程见 [Agent 编排设计说明](agent-orchestration.md)。公开类型以[后端入口](../src/server/workflow/index.ts)为准。
+本文说明如何在上层定义工作流、推进运行和恢复待答问题。公开类型以[宿主模块入口](../src/server/workflow/index.ts)为准。这里的运行 ID 属于宿主调用；一个业务运行可包含多次宿主调用。业务运行的 HTTP 接口、阶段与产物见[双工作流接口与前端交接](run-api.md)。
 
 ## 1. 定义并运行一张图
 
@@ -49,7 +49,7 @@ const state = await host.advance(id);
 
 ## 2. 回答、恢复与取消
 
-`questions(id)` 只返回已提交且未回答的问题；上层按 `id` 展示和提交，可在其他分支仍推进时查询。`answer` 保存答案，不发起模型调用；同一问题只接受第一个成功提交的答案。工具批次中，答案可乱序提交，原节点在全部答案落盘后才续接。`wait` 控制节点也使用这套问答接口，其 `question` 定义问题，`read` 从原输入与答案产生节点结果。
+`questions(id)` 只返回活动运行中已提交且未回答的业务问题，不包含外部工具请求；上层按 `id` 展示和提交，可在其他分支仍推进时查询。`answer` 保存答案，不发起模型调用；同一问题只接受第一个成功提交的答案。工具批次中，答案可乱序提交，原节点在全部答案落盘后才续接。`wait` 控制节点也使用这套问答接口，其 `question` 定义问题，`read` 从原输入与答案产生节点结果。
 
 ```ts
 const [item] = host.questions(id);
@@ -77,4 +77,8 @@ if (snapshot.status === 'running') await recovered.advance(id);
 
 `RunStore.save(snapshot)` 原子提交该运行的整份快照：初始 `revision` 为 `0`，后续递增。它只在提交成功后返回；拒绝代表未提交。如果底层返回不确定结果，由适配器先核对写入是否生效。`load(id)` 返回最近一次完整快照。每个运行只由一个宿主推进；调用方负责运行访问授权、持久存储、快照数据保护和正式产物发布。快照可能含提示词、模型思考上下文和用户答案，不直接作为前端响应。
 
-`createDeepSeekClient` 的 `onText` 是可选累积文本预览，不是已提交结果；最终 `Completion` 才返回回复或完整工具批次。`CompletionError.kind` 区分 `cancelled`、`transport` 和 `invalid-response`。宿主不在解析流时执行工具；它校验工具白名单和完整参数后才提交结果或待答项。
+`createDeepSeekClient` 的 `onText` 是可选累积文本预览，不是已提交结果；最终 `Completion` 才返回回复或完整工具批次。`CompletionError.kind` 区分 `cancelled`、`transport` 和 `invalid-response`。宿主不在解析流时执行工具；它在取得完整工具批次后检查节点白名单并解析参数。内建工具由宿主校验；外部工具的业务参数和操作权限由受信适配器校验（见 §5）。
+
+## 5. 外部工具请求
+
+`start(graph, input, id?)` 可接收业务层分配的唯一调用 ID，从而在重启后按同一版本恢复。文件、原生 Shell 和依赖下载声明在工具表中，但宿主不直接执行它们；调用记录提交后，受信适配器通过 `externalRequests(id)` 取得工具名和参数，校验后用 `answer` 回填实际结果。`questions(id)` 与外部工具请求分离；HTTP 层不得把浏览器传入的值直接作为工具执行结果。应用授权与恢复边界见[双工作流接口](run-api.md)。

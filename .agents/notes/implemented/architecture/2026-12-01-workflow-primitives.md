@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-[独立的 TypeScript 工作流模块](../../../../src/server/workflow/index.ts)提供 DeepSeek 客户端、Agent 和控制节点、图调度及两种宿主工具。上层声明结果连线、输入映射和结束条件；底层不内置主持人、不解释业务完成门禁，也不改动原有 PM → 编排器流程。[上层调用参考](../../../../docs/workflow-primitives.md)集中维护实际接口和示例。
+[独立的 TypeScript 工作流模块](../../../../src/server/workflow/index.ts)提供 DeepSeek 客户端、Agent 和控制节点、图调度、宿主工具和受信适配器使用的外部工具请求。上层声明结果连线、输入映射和结束条件；底层不内置主持人、不解释业务完成门禁，也不执行工作区命令。[上层调用参考](../../../../docs/workflow-primitives.md)集中维护实际接口和示例。
 
 ### 提交、权限与恢复
 
@@ -18,7 +18,7 @@ Status: implemented
 
 ### 上层边界
 
-[多 Agent 讨论式设计规格提案](../../proposed/feature/2026-11-29-multi-agent-design-spec-workflow.md)定义主持人、讨论规则及正式规格发布门禁；[工作区持久化与可编辑产物提案](../../proposed/feature/2026-12-01-weave-persistence-and-editable-artifacts.md)定义目录授权、文件布局及恢复体验。两者部分重叠但不被本决定替代。API、界面、业务接线与真实工作区存储适配器不属于这批改动，底层 `end` 不会写出正式规格。现有画布、任务审查、覆盖率页面和文档规范笔记与此运行时决策无关。
+[多 Agent 讨论式设计规格提案](../../rejected/feature/2026-11-29-multi-agent-design-spec-workflow.md)原拟定义主持人、讨论规则及正式规格发布门禁；[工作区持久化与可编辑产物提案](../../rejected/feature/2026-12-01-weave-persistence-and-editable-artifacts.md)原拟定义目录授权、文件布局及恢复体验。两篇提案均已关闭。上层行为分别由[需求分析工作流](2026-12-01-requirements-discussion-workflow.md)、[任务执行工作流](2026-12-01-task-execution-workflow.md)及[原生 Shell 授权边界](2026-12-01-native-shell-approval.md)负责，底层 `end` 不会写出正式规格。现有画布、任务审查、覆盖率页面和文档规范笔记与此运行时决策无关。
 
 ## Alternatives considered
 

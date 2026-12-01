@@ -14,7 +14,7 @@ type DynamicAgent = {
     prompt: string; tools: ToolName[]; deleted: boolean;
 };
 export type PendingQuestion = Question & {id: string; invocationId: string; nodeId: string; toolCallId?: string};
-type StoredQuestion = PendingQuestion & {answer?: Json};
+type StoredQuestion = PendingQuestion & {external?: ToolCall; answer?: Json};
 type ToolResult = {invocationId: string; call: ToolCall; result: Json} | {invocationId: string; call: ToolCall; questionId: string};
 export type RunSnapshot = {
     id: string; graphVersion: string; revision: number;
@@ -140,9 +140,11 @@ function resumeTools(state: RunSnapshot, task: Task) {
     const results: Message[] = [];
     for (const call of last.tool_calls) {
         const item = state.toolResults.find(item => item.invocationId === task.id && item.call.id === call.id)!;
-        const result = 'result' in item ? item.result : state.questions.find(q => q.id === item.questionId)!.answer;
+        const pending = 'questionId' in item ? state.questions.find(q => q.id === item.questionId) : undefined;
+        const result = 'result' in item ? item.result : pending?.answer;
         if (result === undefined) { task.state = 'waiting'; return; }
-        results.push({role: 'tool', tool_call_id: call.id, content: JSON.stringify('result' in item ? result : {ok: true, answer: result})});
+        const payload = pending && !pending.external ? {ok: true, answer: result} : result;
+        results.push({role: 'tool', tool_call_id: call.id, content: JSON.stringify(payload)});
     }
     task.messages.push(...results);
     task.state = 'queued';
@@ -167,7 +169,12 @@ function acceptTools(graph: Graph, state: RunSnapshot, task: Task, node: AgentNo
             try { args = JSON.parse(raw); } catch { /* the model receives a tool error */ }
             if (!record(args)) result = toolError('无效工具参数');
             else if (name === 'manage_agent') result = manage(graph, state, task, node, args);
-            else if (Object.keys(args).length === 1 && nonblank(args.question)) {
+            else if (name !== 'ask_user') {
+                const questionId = question(state, task, name, call.id);
+                state.questions.at(-1)!.external = call;
+                state.toolResults.push({invocationId: task.id, call, questionId});
+                continue;
+            } else if (Object.keys(args).length === 1 && nonblank(args.question)) {
                 state.toolResults.push({invocationId: task.id, call, questionId: question(state, task, args.question, call.id)});
                 continue;
             } else result = toolError('无效提问参数');
@@ -189,9 +196,9 @@ export class WorkflowHost {
     private readonly restoring = new Set<string>();
     constructor(private readonly store: RunStore, private readonly complete: Complete) {}
 
-    async start(graph: Graph, input: Json): Promise<RunSnapshot> {
+    async start(graph: Graph, input: Json, id: string = randomUUID()): Promise<RunSnapshot> {
         const definition = snapshotGraph(graph);
-        const state: RunSnapshot = {id: randomUUID(), graphVersion: definition.version, revision: 0,
+        const state: RunSnapshot = {id, graphVersion: definition.version, revision: 0,
             status: 'running', sequence: 0, tasks: [], agents: [], forks: [], questions: [], toolResults: []};
         enqueue(definition, state, definition.entry, input);
         await this.store.save(structuredClone(state));
@@ -224,7 +231,12 @@ export class WorkflowHost {
 
     questions(id: string): PendingQuestion[] {
         const state = this.require(id).state;
-        return active(state) ? structuredClone(state.questions.filter(pending)) : [];
+        return active(state) ? structuredClone(state.questions.filter(q => pending(q) && !q.external)) : [];
+    }
+
+    externalRequests(id: string) {
+        const state = this.require(id).state;
+        return active(state) ? state.questions.flatMap(q => pending(q) && q.external ? [{id: q.id, call: structuredClone(q.external)}] : []) : [];
     }
 
     advance(id: string): Promise<RunSnapshot> {

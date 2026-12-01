@@ -1,6 +1,7 @@
 # Agent Note: 任务画布排版与负责人验收
 
 Status: implemented
+Archived: 2026-12-01
 
 ## Problem
 
@@ -16,7 +17,7 @@ Revision.checks 与 Revision.review 使用可选字段，以兼容已有保存�
 
 ## Related decisions
 
-检索活跃笔记后，[多 Agent 讨论式设计规格工作流](../../proposed/feature/2026-11-29-multi-agent-design-spec-workflow.md)与本决定在独立评审概念上部分重叠。该提案负责任务拆解之前的需求讨论、设计规格评审与用户确认，本决定负责保存编排之后的任务条件和交付材料审查，两篇互链保留各自范围。[文档规范](../process/2026-11-29-docs-standard.md)属于文档治理，与运行时决定无直接重叠，本文及对应设计文档遵循其引用的目录规则。
+检索活跃笔记后，[多 Agent 讨论式设计规格工作流](../../proposed/feature/2026-11-29-multi-agent-design-spec-workflow.md)与本决定在独立评审概念上部分重叠。该提案负责任务拆解之前的需求讨论、设计规格评审与用户确认，本决定负责保存编排之后的任务条件和交付材料审查，两篇互链保留各自范围。[文档规范](../../implemented/process/2026-11-29-docs-standard.md)属于文档治理，与运行时决定无直接重叠，本文及对应设计文档遵循其引用的目录规则。
 
 ## Alternatives considered
 

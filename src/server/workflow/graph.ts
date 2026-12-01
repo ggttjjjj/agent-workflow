@@ -30,7 +30,14 @@ export type Graph = {
 
 const schema = (properties: object, required: string[]) => ({type: 'object', properties, required, additionalProperties: false});
 const text = {type: 'string'};
+const external = (name: string, description: string, keys: string[]) => ({type: 'function' as const,
+    function: {name, description, parameters: schema(Object.fromEntries(keys.map(key => [key, text])), keys)}});
 export const tools = {
+    fetch_dependency: external('fetch_dependency', 'Download an approved HTTPS dependency to a new relative file, after user approval.', ['url', 'path', 'reason']),
+    read_file: external('read_file', 'Read a UTF-8 file relative to the assigned worktree.', ['path']),
+    list_files: external('list_files', 'List entries in a relative directory (use . for root).', ['path']),
+    write_file: external('write_file', 'Write a UTF-8 file in the assigned worktree.', ['path', 'content']),
+    shell: external('shell', 'Request one native shell command. A human must approve each call.', ['command', 'reason']),
     ask_user: {
         type: 'function', function: {name: 'ask_user', description: 'Ask the user a question and wait for an answer.',
             parameters: schema({question: text}, ['question'])},
@@ -39,7 +46,7 @@ export const tools = {
         type: 'function', function: {name: 'manage_agent', description: 'Register an agent or delete one you registered in this run. Registration does not schedule execution.',
             parameters: {oneOf: [
                 schema({action: {const: 'create'}, template: text, prompt: text,
-                    tools: {type: 'array', items: {enum: ['ask_user', 'manage_agent']}}, scope: {enum: ['execution', 'artifact']}},
+                    tools: {type: 'array', items: {enum: ['ask_user', 'manage_agent', 'list_files', 'read_file', 'write_file', 'shell', 'fetch_dependency']}}, scope: {enum: ['execution', 'artifact']}},
                 ['action', 'template', 'prompt', 'tools', 'scope']),
                 schema({action: {const: 'delete'}, id: text}, ['action', 'id']),
             ]}},
