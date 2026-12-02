@@ -43,16 +43,12 @@ export function createApp(service: Service) {
   app.post('/api/workspaces/:ws/specs', (q, r) => r.status(201).json(service.importSpec(q.params.ws, obj(q.body).markdown)));
   app.post('/api/runs', (q, r) => r.status(202).json(service.start(q.body)));
   app.get('/api/runs/:id', (q, r) => {
-    const {
-      graph,
-      states,
-      input,
-      id,
-      ...view
-    } = service.run(q.params.id);
+    const run = service.run(q.params.id);
+    const {graph, states, input, id, ...view} = run;
     r.json({
       runId: id,
-      ...view
+      ...view,
+      ...(run.kind === 'analysis' ? {conversation: service.analysisConversation(run)} : {})
     });
   });
   app.get('/api/runs/:id/graph', (q, r) => {

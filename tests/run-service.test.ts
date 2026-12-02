@@ -97,7 +97,8 @@ test('顺序群聊、用户裁决与恢复；独立审查，规格版本与图�
     if (prompt.includes('回应此议题')) {
       if (v.history.at(-1)?.text === '先前发言') sawPrior = true;
       return reply({
-        text: '先前发言'
+        text: '先前发言',
+        internal: '不应公开的附加字段'
       });
     }
     if (prompt.includes('判断分歧')) return reply({
@@ -134,14 +135,31 @@ test('顺序群聊、用户裁决与恢复；独立审查，规格版本与图�
   assert.equal((await wait(s, runId)).status, 'waiting');
   assert.equal(s.questions(runId).length, 1);
   assert.ok(sawPrior);
+  const before = s.analysisConversation(s.run(runId));
+  assert.equal(before.request, '详细要求');
+  assert.equal(before.questions[0].question, '部署：选择 A 或 B');
+  assert.equal(before.questions[0].answer, undefined);
+  assert.deepEqual(before.discussion.slice(0, 5).map(e => [e.kind, e.speakerId]), [
+    ['agenda', 'host'], ['selection', 'host'], ['speech', 'des1_one'], ['speech', 'des1_two'], ['disagreement', 'host']
+  ]);
+  assert.deepEqual(before.discussion[1].speakerIds, ['des1_one', 'des1_two']);
+  assert.ok(!JSON.stringify(before).includes('不应公开的附加字段'));
   s = new Service(db, model, async () => true);
   s.recover();
   await wait(s, runId);
+  assert.deepEqual(s.analysisConversation(s.run(runId)), before);
   const q = s.questions(runId)[0];
   s.answer(runId, q.id, '采用 A');
   const r = await wait(s, runId);
   assert.equal(r.status, 'completed', r.error);
   assert.equal(clarification, 2);
+  const after = s.analysisConversation(r);
+  assert.equal(after.questions[0].answer, '采用 A');
+  assert.deepEqual(after.discussion.slice(0, before.discussion.length), before.discussion);
+  assert.ok(after.discussion.some(e => e.kind === 'ruling' && e.text === '采用 A'));
+  assert.ok(after.discussion.some(e => e.stage === 'review' && e.kind === 'speech' && e.pass === 2));
+  assert.equal(after.discussion.at(-1)?.text, '规格审查通过。');
+  assert.equal(new Set(after.discussion.map(e => e.id)).size, after.discussion.length);
   assert.equal(r.handoff, undefined);
   assert.equal(readSpec(db, workspaceId, root, r.specRef!), '# SPEC');
   const graph = structuredClone(r.graph);
@@ -178,6 +196,7 @@ test('顺序群聊、用户裁决与恢复；独立审查，规格版本与图�
   await wait(s, clone.runId);
   writeFileSync(join(root, '.weave', 'specs', r.specRef!.specId, '1.md'), 'changed');
   assert.throws(() => readSpec(db, workspaceId, root, r.specRef!), /修改/);
+  db.db.close();
 });
 
 test('真实工作树并行和依赖；合入后可见、逐条批准、拒绝及审查漂移', async t => {
@@ -354,8 +373,15 @@ test('本地 HTTP 授权、导入及旧接口下线', async t => {
   assert.equal((await post('/graph-versions',{...version,edges:[]})).status,422);
   assert.equal((await post('/graph-versions',version)).status,201);
   const [question]=await (await fetch(`${api}/runs/${started.runId}/questions`)).json();
+  const runUrl = `${api}/runs/${started.runId}`;
+  const {conversation} = await (await fetch(runUrl)).json();
+  assert.equal(conversation.request, '需求');
+  assert.deepEqual(conversation.discussion, []);
+  assert.deepEqual(conversation.questions, [{id: question.id, agentId: 'host', question: '业务问题'}]);
   assert.equal((await post(`/runs/${started.runId}/questions/${encodeURIComponent(question.id)}/answer`,{answer:'确认'})).status,204);
   await wait(s,started.runId);
+  const finished = await (await fetch(runUrl)).json();
+  assert.equal(finished.conversation.questions[0].answer, '确认');
 });
 
 test('文件适配器拒绝符号链接与特殊路径', t => {

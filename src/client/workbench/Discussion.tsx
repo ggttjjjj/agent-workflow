@@ -1,8 +1,7 @@
-import {useLayoutEffect, useRef, useState, type FormEvent} from 'react';
+import {Fragment, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode} from 'react';
 import Icon from '../components/Icon';
 import {active, nodeNames, phases, type Question, type Snapshot} from './model';
 
-export type ChatRecord = {id: string; kind: 'request' | 'question' | 'answer'; text: string; speaker: string};
 export function roleOf(snap: Snapshot | undefined, id: string | undefined) {
     return snap?.graph.agents.find(a => a.id === id)?.role ?? (id && (nodeNames[id] ?? id)) ?? '工作流';
 }
@@ -24,40 +23,74 @@ export function Approval({q, busy, onDecision}: {q: Question; busy: boolean; onD
         <div className="wb-actions"><button type="button" disabled={busy} onClick={() => onDecision(q, false)}>拒绝本次</button><button type="button" className="wb-approve" disabled={busy} onClick={() => onDecision(q, true)}>批准本次</button></div>
     </section>;
 }
-export default function Discussion({snap, records, workspace, busy, onStart, onAnswer, onDecision, auto, setAuto, text, setText}: {
-    snap?: Snapshot; records: ChatRecord[]; workspace: boolean; busy: boolean; auto: boolean; setAuto: (auto: boolean) => void;
+function Stream({label, tail, children}: {label: string; tail?: string; children: ReactNode}) {
+    const stream = useRef<HTMLDivElement>(null), stick = useRef(true);
+    useLayoutEffect(() => {
+        if (stick.current && stream.current) stream.current.scrollTop = stream.current.scrollHeight;
+    }, [tail]);
+    return <div className="wb-stream" ref={stream} role="region" aria-label={label} tabIndex={0} onScroll={e => {
+        const el = e.currentTarget;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    }}>{children}</div>;
+}
+function Bubble({speaker, label, text, mine, children}: {speaker: string; label: string; text: string; mine?: boolean; children?: ReactNode}) {
+    return <article className={`wb-bubble-row${mine ? ' mine' : ''}`}>
+        <span className="wb-avatar" aria-hidden="true" data-color={avatarColor(speaker)}>{Array.from(speaker)[0]}</span>
+        <div><div className="wb-bubble-label">{speaker} <small>{label}</small></div><p>{text}</p>{children}</div>
+    </article>;
+}
+const entryLabels = {agenda: '议程', selection: '点名', speech: '发言', summary: '议题总结', disagreement: '未决分歧', ruling: '裁决总结', verdict: '审查结果'};
+
+export default function Discussion({snap, workspace, busy, onStart, onAnswer, onDecision, auto, setAuto, text, setText}: {
+    snap?: Snapshot; workspace: boolean; busy: boolean; auto: boolean; setAuto: (auto: boolean) => void;
     text: string; setText: (text: string) => void; onStart: (e: FormEvent) => void;
     onAnswer: (q: Question, value: string) => void; onDecision: (q: Question, allow: boolean) => void;
 }) {
-    const stream = useRef<HTMLDivElement>(null), stick = useRef(true);
     const run = snap?.run;
-    const questions = snap?.questions ?? [];
-    const messages = [...records, ...questions.filter(q => q.kind === 'business' && !records.some(r => r.id === q.id)).map(q => ({id: q.id, kind: 'question' as const, text: q.question, speaker: roleOf(snap, q.agentId)}))];
-    const last = messages.at(-1)?.id;
-    const pendingKey = questions.map(q => q.id).join('|');
-    useLayoutEffect(() => { if (stick.current && stream.current) stream.current.scrollTop = stream.current.scrollHeight; }, [last, run?.phase, run?.round, pendingKey]);
-    const people = snap?.graph.agents ?? [];
-    return <>
-        <section className="wb-discussion" aria-label="需求讨论群聊">
-            <header className="wb-pane-head"><div className="wb-square"><Icon name="menu" size={19}/></div><div><h2>需求讨论室</h2><p>{run ? `${people.length} 个角色 · 规格迭代 ${run.round}` : '从一句话，到可验收的正式规格'}</p></div><span className="wb-chip">{run ? '运行视图' : '未启动'}</span></header>
-            <div className="wb-stream" ref={stream} onScroll={e => {const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;}}>
-                {!run && <div className="wb-empty"><div className="wb-empty-symbol"><Icon name="sparkles" size={29}/></div><span className="wb-kicker">REQUIREMENTS / 01</span><h2>先把问题说清楚。</h2><p>描述你要解决的问题、约束与验收预期。主持人会在必要时提问，并组织讨论和独立审查。</p></div>}
-                {run && <><div className="wb-system"><span>{phases[run.phase] ?? run.phase} · 第 {run.round} 轮</span></div><p className="wb-stream-note">当前服务仅返回阶段与待答问题，不提供公开发言、点名和议题总结。此页只保留本次查看期间实际收到的问题与已提交的答复。</p></>}
-                {messages.map(m => <article key={m.id} className={`wb-bubble-row ${m.kind === 'question' ? '' : 'mine'}`}>
-                    <span className="wb-avatar" aria-hidden="true" data-color={avatarColor(m.speaker)}>{Array.from(m.speaker)[0]}</span>
-                    <div><div className="wb-bubble-label">{m.speaker} <small>{m.kind === 'request' ? '原始需求' : m.kind === 'answer' ? '已提交答复' : '向你提问'}</small></div><p>{m.text}</p></div>
-                </article>)}
-            </div>
+    const conversation = run?.conversation;
+    const entries = conversation?.discussion ?? [];
+    const pending = new Map(snap?.questions.filter(q => q.kind === 'business').map(q => [q.id, q]));
+    const approvals = snap?.questions.filter(q => q.kind === 'tool_approval') ?? [];
+    const history = conversation?.questions ?? [];
+    const known = new Set(history.map(q => q.id));
+    const questions = [...history, ...[...pending.values()].filter(q => !known.has(q.id)).map(q => ({...q, answer: undefined}))];
+    const last = questions.at(-1);
+    return <div className="wb-discussion-room" role="group" aria-label="需求讨论室">
+        <section className="wb-discussion" aria-labelledby="wb-qa-title">
+            <header className="wb-pane-head"><div className="wb-square"><Icon name="menu" size={19}/></div><div><h2 id="wb-qa-title">主持人问答</h2><p>提交需求、回答澄清问题与裁决分歧</p></div>{pending.size > 0 && <span className="wb-chip">{pending.size} 条待答</span>}</header>
+            <Stream label="问答记录" tail={`${last?.id ?? ''}:${last?.answer !== undefined}:${pending.size}`}>
+                {conversation?.request && <Bubble speaker="你" label="原始需求" text={conversation.request} mine/>}
+                {!run && <div className="wb-empty"><div className="wb-empty-symbol"><Icon name="sparkles" size={29}/></div><h3>先把问题说清楚</h3><p>描述目标、约束和验收预期。关键信息不足时，主持人会在这里提问。</p></div>}
+                {questions.map(q => {
+                    const waiting = pending.get(q.id);
+                    return <Fragment key={q.id}>
+                        <Bubble speaker={roleOf(snap, q.agentId)} label={waiting ? '待答' : '向你提问'} text={q.question}>
+                            {waiting && <BusinessReply q={waiting} busy={busy} onAnswer={onAnswer}/>}
+                        </Bubble>
+                        {q.answer !== undefined && <Bubble speaker="你" label="已提交答复" text={q.answer} mine/>}
+                    </Fragment>;
+                })}
+            </Stream>
             {!run ? <form className="wb-composer" onSubmit={onStart}>
                 <label htmlFor="requirements">需求描述</label><textarea id="requirements" rows={4} placeholder="例如：我需要一个排班工具，支持按周轮换、冲突提示和 CSV 导出。" value={text} onChange={e => setText(e.target.value)} required/>
                 <div className="wb-composer-bottom"><label className="wb-checkbox"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)}/> 审查通过后自动交接</label><button className="wb-primary" type="submit" disabled={!workspace || busy || !text.trim()}>启动需求分析 <span aria-hidden="true">↗</span></button></div>
                 {!workspace && <small>先在左侧绑定本地工作区，并在服务端终端确认。</small>}
-            </form> : <div className="wb-composer wb-question-list" aria-label="当前待答问题">
-                {questions.map(q => q.kind === 'business' ? <section key={q.id}><h4>{roleOf(snap, q.agentId)} · 回复此问题</h4><p>{q.question}</p><BusinessReply q={q} busy={busy} onAnswer={onAnswer}/></section>
-                    : <Approval key={q.id} q={q} busy={busy} onDecision={onDecision}/>)}
-                {!questions.length && <p>{active(run) ? '没有待答问题。需要澄清或裁决时，回复框会在对应问题下出现。' : '本次运行不再接收回复。'}</p>}
+            </form> : (!pending.size || approvals.length > 0) && <div className="wb-composer wb-question-list" aria-label="问答状态">
+                {approvals.map(q => <Approval key={q.id} q={q} busy={busy} onDecision={onDecision}/>)}
+                {!pending.size && !approvals.length && <p>{active(run) ? '暂无待答问题。' : '本次运行不再接收回复。'}</p>}
             </div>}
         </section>
-    </>;
+        <section className="wb-discussion" aria-labelledby="wb-group-title">
+            <header className="wb-pane-head"><div className="wb-square"><Icon name="panel" size={19}/></div><div><h2 id="wb-group-title">多人讨论</h2><p>{run ? phases[run.phase] ?? run.phase : '公开发言 · 只读'}</p></div></header>
+            <Stream label="多人讨论记录" tail={entries.at(-1)?.id}>
+                {!entries.length && <div className="wb-empty"><h3>暂无公开发言</h3><p>{!run || active(run) ? '主持人开启讨论后，议程、点名、各角色的发言和总结会依次出现在这里。' : '本次运行没有记录公开讨论。'}</p></div>}
+                {entries.map(entry => <Fragment key={entry.id}>
+                    {entry.kind === 'agenda' && <div className="wb-system"><span>规格迭代 {entry.pass} · {entry.stage === 'design' ? '需求讨论' : '独立审查'}</span></div>}
+                    {entry.kind === 'selection' && <div className="wb-system"><span>{entry.topic} · 第 {entry.round} 轮</span></div>}
+                    <Bubble speaker={roleOf(snap, entry.speakerId)} label={entryLabels[entry.kind]} text={entry.text ?? (entry.topics?.map((topic, i) => `${i + 1}. ${topic}`).join('\n') ?? entry.speakerIds?.map(id => roleOf(snap, id)).join(' → ') ?? '')}/>
+                </Fragment>)}
+            </Stream>
+        </section>
+    </div>;
 }
 function avatarColor(label: string) { return [...label].reduce((a, c) => (a + c.codePointAt(0)!) % 4, 0); }

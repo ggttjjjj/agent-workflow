@@ -2,7 +2,7 @@ import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import type {XYPosition} from '@xyflow/react';
 import Icon from '../components/Icon';
 import Canvas, {type CanvasSelection} from './Canvas';
-import Discussion, {roleOf, type ChatRecord} from './Discussion';
+import Discussion from './Discussion';
 import Inspector from './Inspector';
 import {active, api, ApiError, delivered, phases, specPath, statuses, validateConnection, type Diagram, type Kind, type Question, type RunGraph, type SpecRef, type Workspace} from './model';
 import {useRun} from './useRun';
@@ -37,7 +37,6 @@ export default function Workbench() {
     const [draftVisible, setDraftVisible] = useState(false);
     const [selection, setSelection] = useState<CanvasSelection>();
     const [folded, setFolded] = useState(false);
-    const [logs, setLogs] = useState<Record<string, ChatRecord[]>>({});
     const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
     const [busy, setBusy] = useState('');
     const [notice, setNotice] = useState<{text: string; error: boolean}>();
@@ -58,17 +57,6 @@ export default function Workbench() {
         if (!id) return;
         setSession(prev => prev.seenHandoff === id ? prev : {...prev, seenHandoff: id, ids: prev.ids.execution ? prev.ids : {...prev.ids, execution: id}});
     }, [analysis.snapshot]);
-    useEffect(() => {
-        const current = analysis.snapshot;
-        const questions = current?.questions.filter(q => q.kind === 'business') ?? [];
-        if (!current || !questions.length) return;
-        const id = current.run.runId;
-        setLogs(prev => {
-            const messages = prev[id] ?? [];
-            const unseen: ChatRecord[] = questions.filter(q => !messages.some(m => m.id === q.id)).map(q => ({id: q.id, kind: 'question', text: q.question, speaker: roleOf(current, q.agentId)}));
-            return unseen.length ? {...prev, [id]: [...messages, ...unseen]} : prev;
-        });
-    }, [analysis.snapshot]);
 
     function explain(text: string, error = false) { setNotice({text, error}); }
     async function perform(label: string, action: () => Promise<void>) {
@@ -88,7 +76,7 @@ export default function Workbench() {
         void perform('等待服务端终端确认工作区…', async () => {
             const result = await api.bind(value);
             setSession({workspace: {...result, path: value}, ids: {}, versions: []});
-            setWorkspaceForm(false); setDraft(undefined); setDraftVisible(false); setSelection(undefined); setVersion(''); setLogs({});
+            setWorkspaceForm(false); setDraft(undefined); setDraftVisible(false); setSelection(undefined); setVersion('');
             setAnswered(new Set()); setImported(undefined); setMarkdown(''); setText(''); setSpecChoice('analysis'); setAuto(false); setFolded(false); ++fileLoad.current;
             explain('工作区已绑定。');
         });
@@ -98,7 +86,6 @@ export default function Workbench() {
         if (!workspace || !text.trim() || session.ids.analysis) return;
         void perform('启动需求分析…', async () => {
             const {runId} = await api.start(workspace.workspaceId, 'analysis', {text, autoExecute: auto});
-            setLogs(prev => ({...prev, [runId]: [{id: `request:${runId}`, text, kind: 'request', speaker: '你'}]}));
             setRun('analysis', runId);
         });
     }
@@ -110,11 +97,6 @@ export default function Workbench() {
             try {
                 await api.answer(q, answer);
                 setAnswered(prev => new Set(prev).add(q.id));
-                if (owner === analysis && typeof answer === 'string') setLogs(prev => {
-                    const records = prev[q.runId] ?? [];
-                    const question: ChatRecord = {id: q.id, kind: 'question', text: q.question, speaker: roleOf(analysis.snapshot, q.agentId)};
-                    return {...prev, [q.runId]: [...records, ...(!records.some(row => row.id === q.id) ? [question] : []), {id: `reply:${q.id}`, kind: 'answer', text: answer, speaker: '你'}]};
-                });
                 explain('已提交，等待运行状态更新。');
             } finally { owner.refresh(); }
         });
@@ -227,7 +209,7 @@ export default function Workbench() {
             </div>}
             {kind === 'analysis' ? <div className="wb-body wb-analysis">
                 {session.ids.analysis && !snap ? <section className="wb-panel wb-loading">{stream.error ? '无法读取该运行。' : '正在读取需求运行…'}</section> :
-                    <Discussion key={session.ids.analysis || 'new'} snap={snap} records={logs[session.ids.analysis ?? ''] ?? []} workspace={!!workspace} busy={!!busy || !!stream.error} onStart={startAnalysis} onAnswer={answer} onDecision={decision} auto={auto} setAuto={setAuto} text={text} setText={setText}/>}
+                    <Discussion key={session.ids.analysis || 'new'} snap={snap} workspace={!!workspace} busy={!!busy || !!stream.error} onStart={startAnalysis} onAnswer={answer} onDecision={decision} auto={auto} setAuto={setAuto} text={text} setText={setText}/>}
                 <aside className="wb-inspector" aria-label="需求阶段与规格"><header className="wb-pane-head"><div className="wb-square"><Icon name="panel" size={18}/></div><div><h2>讨论进度</h2><p>阶段与规格版本</p></div></header><div className="wb-inspector-scroll">
                     <section className="wb-section"><span className="wb-kicker">STAGES / 流程阶段</span><ol className="wb-stages">{['clarifying', 'discussing', 'reviewing', 'published'].map((phase, idx) => <li key={phase} aria-current={run?.phase === phase ? 'step' : undefined}><span>0{idx + 1}</span>{phases[phase]}</li>)}</ol></section>
                     <section className="wb-section"><span className="wb-kicker">SPEC / 正式规格</span>

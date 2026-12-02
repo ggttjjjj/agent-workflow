@@ -6,6 +6,8 @@ import { defaults, validate } from './diagram.ts';
 import { baseline, clean, files, nativeShell } from './worktree.ts';
 import { dependencyURL, download } from './dependency.ts';
 import { analysis, execution } from './workflows.ts';
+import { publicDiscussion } from './conversation.ts';
+import type { AnalysisConversation } from '../../shared/conversation.ts';
 import { completeJson, readJsonReply } from './json-reply.ts';
 import { Fault, Wait, Interrupted, insist, obj, str, message, type Run, type Kind, type Diagram, type Agent } from './types.ts';
 type Q = {
@@ -204,6 +206,15 @@ export class Service {
     return {
       graphVersion
     };
+  }
+  analysisConversation(run: Run): AnalysisConversation {
+    const questions = this.db.prefix<Q>('question', run.id + '/', true).filter(q => q.kind === 'business').map(q => ({
+      id: q.id,
+      agentId: q.agentId,
+      question: q.question,
+      answer: typeof q.answer === 'string' ? q.answer : undefined
+    }));
+    return {request: run.input.text, questions, discussion: publicDiscussion(this.db, run)};
   }
   publicAnswers(id: string) {
     return this.db.prefix<Q>('question', id + '/').filter(q => q.kind === 'business' && q.answer !== undefined).map(q => ({

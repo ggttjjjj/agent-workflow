@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {collectReview, delivered, repairRounds, validateConnection, type Run, type RunGraph} from '../src/client/workbench/model.ts';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import Discussion from '../src/client/workbench/Discussion.tsx';
+import {collectReview, delivered, repairRounds, validateConnection, type Run, type RunGraph, type Question} from '../src/client/workbench/model.ts';
 
 const run: Run = {runId: 'run', workspaceId: 'ws', kind: 'execution', phase: 'merged_pending_review', status: 'running', round: 1, revision: 1, graphVersion: 'execution-default-1'};
 const graph: RunGraph = {
@@ -34,4 +37,25 @@ test('review retained into repair is not shown as the new round review', () => {
     const inspected = {...planning, instances: [...planning.instances, {agentId: 'review', id: 'run/exec/2/inspection', role: '审查', task: '验证'}]};
     const passed = {verdict: 'passed', reviewedCommit: 'b'};
     assert.deepEqual(collectReview({...next, phase: 'merged_pending_review', review: passed}, inspected, reviews), {1: review, 2: passed});
+});
+
+test('the discussion room separates reply controls from attributed public speeches', () => {
+    const question: Question = {id: 'ask', runId: run.runId, kind: 'business', agentId: 'host', question: '需要支持离线吗？'};
+    const analysisRun: Run = {...run, kind: 'analysis', phase: 'discussing', status: 'waiting', conversation: {
+        request: '做一个排班工具',
+        questions: [{id: 'old', question: '需要导出吗？', answer: '需要 CSV'}, question],
+        discussion: [{id: 'speaker-1', kind: 'speech', pass: 1, stage: 'design', speakerId: 'design', text: '建议按周轮换'}],
+    }};
+    const noop = () => {};
+    const html = renderToStaticMarkup(createElement(Discussion, {
+        snap: {run: analysisRun, graph: {...graph, agents: [{id: 'design', role: '设计顾问', task: '', prompt: ''}]}, questions: [question]},
+        workspace: true, busy: false, auto: false, text: '', setAuto: noop, setText: noop, onStart: noop, onAnswer: noop, onDecision: noop,
+    }));
+    const [qa, group] = html.split('aria-labelledby="wb-group-title"');
+    assert.match(qa, /主持人问答/);
+    assert.match(qa, /需要 CSV/);
+    assert.equal(qa.match(/发送答复/g)?.length, 1);
+    assert.doesNotMatch(qa, /建议按周轮换/);
+    assert.match(group, /多人讨论.*设计顾问.*建议按周轮换/);
+    assert.doesNotMatch(group, /textarea|需要支持离线吗/);
 });

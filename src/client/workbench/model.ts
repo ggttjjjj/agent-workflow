@@ -1,3 +1,5 @@
+import type {AnalysisConversation} from '../../shared/conversation';
+
 export type Kind = 'analysis' | 'execution';
 export type SpecRef = {specId: string; version: number};
 export type Workspace = {workspaceId: string; gitReady: boolean; path: string};
@@ -5,6 +7,7 @@ export type Review = {reviewedCommit: string; verdict: string; items?: unknown[]
 export type Run = {
     runId: string; workspaceId: string; kind: Kind; phase: string; round: number; revision: number; graphVersion: string;
     status: 'running' | 'waiting' | 'completed' | 'cancelled' | 'interrupted' | 'failed';
+    conversation?: AnalysisConversation;
     specRef?: SpecRef; mergedCommit?: string; review?: Review; error?: string;
     handoff?: {status: 'started' | 'failed'; runId?: string; error?: string};
 };
