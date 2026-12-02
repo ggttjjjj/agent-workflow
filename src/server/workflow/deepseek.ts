@@ -31,6 +31,8 @@ export type Complete = (request: {
   tools: ToolDescription[];
   signal: AbortSignal;
   onText?: (text: string) => void;
+  jsonObject?: boolean;
+  finalReplyOnly?: boolean;
 }) => Promise<Completion>;
 
 export class CompletionError extends Error {
@@ -67,7 +69,7 @@ export function createDeepSeekClient(options: {
     maxTokens,
     fetch: send = fetch,
   } = options;
-  return async ({ messages, tools, signal, onText }) => {
+  return async ({ messages, tools, signal, onText, jsonObject, finalReplyOnly }) => {
     try {
       signal.throwIfAborted();
       const response = await send(endpoint, {
@@ -81,7 +83,8 @@ export function createDeepSeekClient(options: {
           model,
           messages,
           stream: true,
-          ...(tools.length ? { tools } : {}),
+          ...(tools.length ? { tools, ...(finalReplyOnly ? { tool_choice: "none" } : {}) } : {}),
+          ...(jsonObject ? { response_format: { type: "json_object" } } : {}),
           ...(thinking === undefined
             ? {}
             : { thinking: { type: thinking ? "enabled" : "disabled" } }),
@@ -95,7 +98,7 @@ export function createDeepSeekClient(options: {
           `DeepSeek HTTP ${response.status}`,
         );
       }
-      const result = await readCompletion(response, signal, onText);
+      const result = await readCompletion(response, signal, onText, jsonObject);
       signal.throwIfAborted();
       return result;
     } catch (cause) {
@@ -111,6 +114,7 @@ async function readCompletion(
   response: Response,
   signal: AbortSignal,
   onText?: (text: string) => void,
+  allowBlank = false,
 ): Promise<Completion> {
   if (!response.body) invalid("模型没有返回响应流");
   let content = "",
@@ -228,7 +232,7 @@ async function readCompletion(
     role: "assistant" as const,
     ...(reasoning === undefined ? {} : { reasoning_content: reasoning }),
   };
-  if (finish === "stop" && !parts.size && content.trim()) {
+  if (finish === "stop" && !parts.size && (allowBlank || content.trim())) {
     return { kind: "reply", message: { ...assistant, content }, usage };
   }
   if (finish === "tool_calls" && parts.size) {
